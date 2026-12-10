@@ -36,6 +36,66 @@ async function brt() {
     return row(i.lt, i.ln, 'brt', i.n, 'P', [i.a?.s, i.a?.c].filter(Boolean).join(', '), days);
   });
 }
+// FedEx: elenco pubblico per città di local.fedex.com (solo comuni della Liguria e dintorni, senza orari).
+// Le coordinate stanno nella pagina di ogni punto: le tengo in fedex.json e le riscarico solo ogni 30 giorni.
+const FX_CACHE = path.join(__dirname, 'fedex.json');
+const LIG = { s: 43.75, n: 44.68, w: 7.49, e: 10.08 };
+const inLig = r => r[0] >= LIG.s && r[0] <= LIG.n && r[1] >= LIG.w && r[1] <= LIG.e;
+const slug = s => s.normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
+const unesc = s => s.replace(/&#(\d+);/g, (m, n) => String.fromCharCode(n)).replace(/&amp;/g, '&').replace(/&quot;/g, '"').replace(/\s+/g, ' ').trim();
+async function fedex(prev) {
+  const get = async u => {
+    for (let tries = 0; ; tries++) {
+      const r = await fetch('https://local.fedex.com/' + u, { headers: UA });
+      if (r.ok) return r.text();
+      if (r.status !== 429 || tries >= 2) throw new Error('fedex ' + r.status + ' ' + u);
+      await sleep(Math.min(180, +r.headers.get('retry-after') || 60 * (tries + 1)) * 1000);     // il sito chiede di rallentare: aspetto
+    }
+  };
+  let cache = {}; try { cache = JSON.parse(fs.readFileSync(FX_CACHE, 'utf8')); } catch {}
+  const cities = new Set(['genoa']); let seen = {};
+  try {
+    const dir = new Set([...(await get('it-it')).matchAll(/href="it-it\/([^"\/]+)"/g)].map(m => m[1]));
+    if (dir.size < 1000) throw new Error('elenco delle città FedEx cambiato');
+    for (const r of prev) if (inLig(r) && ['poste', 'gls', 'brt'].includes(r[2])) { const c = slug(String(r[5]).split(',').pop()); if (dir.has(c)) cities.add(c); }
+    for (const city of cities) {
+      await sleep(2000);
+      for (const part of (await get('it-it/' + city)).split('<article class="Teaser').slice(1)) {
+        const id = (part.match(/href="[^"]*it-it\/[^"\/]+\/([a-z0-9]+)"/) || [])[1]; if (!id) continue;
+        const f = re => unesc((part.match(re) || [, ''])[1]);
+        seen[id] = { city, name: f(/Teaser-pagesName">([^<]*)/), addr: [f(/c-address-street-1">([^<]*)/), f(/c-address-city">([^<]*)/)].filter(Boolean).join(', ') };
+        if (cache[id]) Object.assign(cache[id], seen[id]);
+      }
+    }
+    if (Object.keys(seen).length < 50) throw new Error('pagine FedEx cambiate');
+  } catch (e) {          // elenco non leggibile oggi: uso i punti che avevo già letto
+    seen = Object.fromEntries(Object.entries(cache).filter(([, c]) => c.addr));
+    if (Object.keys(seen).length < 50) throw e;
+    console.log(e.message, '- uso i', Object.keys(seen).length, 'punti FedEx già letti');
+  }
+  const out = [], now = Date.now(); let nuovi = 0, mancanti = 0;
+  try {
+    for (const [id, p] of Object.entries(seen)) {
+      let c = cache[id];
+      if (!c || now - c.t > 30 * 864e5) {
+        if (mancanti || nuovi >= 150) { mancanti++; if (!c) continue; }      // il resto alla prossima esecuzione
+        else {
+        await sleep(2000);
+        let html; try { html = await get(`it-it/${p.city}/${id}`); } catch (e) { console.log(e.message); mancanti++; if (!c) continue; }
+        if (html) {
+        const la = html.match(/itemprop="latitude" content="([-\d.]+)"/), lo = html.match(/itemprop="longitude" content="([-\d.]+)"/);
+        if (!la || !lo) continue;
+        c = cache[id] = { ...p, lat: +la[1], lon: +lo[1], t: now - Math.floor(Math.random() * 10 * 864e5) }; nuovi++;
+        } }
+      }
+      if (inBox(c.lat, c.lon)) out.push([...row(c.lat, c.lon, 'fedex', p.name || 'Punto FedEx', 'P', p.addr, [[], [], [], [], [], [], []]), 1]);
+    }
+    for (const id of Object.keys(cache)) if (!seen[id]) delete cache[id];
+    if (mancanti) console.log('fedex:', mancanti, 'punti rimandati alla prossima esecuzione');
+  } finally { fs.writeFileSync(FX_CACHE, JSON.stringify(cache)); }
+  console.log('fedex:', cities.size, 'comuni,', nuovi, 'pagine di punti lette');
+  return out;
+}
 const GIORNI = ['lun', 'mar', 'mer', 'gio', 'ven', 'sab', 'dom'];
 async function poste() {
   const out = [], seen = new Set(); let tries = 0;
@@ -70,15 +130,17 @@ async function poste() {
   const osm = JSON.parse(fs.readFileSync(OSM, 'utf8')).rows, got = {}, rows = [];
   let prev = []; try { prev = JSON.parse(fs.readFileSync(OUT, 'utf8')).rows; } catch {}
   let failed = 0;
-  for (const [id, fn] of [['gls', gls], ['brt', brt], ['poste', poste]]) {
+  for (const [id, fn] of [['gls', gls], ['brt', brt], ['poste', poste], ['fedex', fedex]]) {
     const old = prev.filter(r => r[2] === id);
+    const only = process.argv.slice(2);            // es. "node aggiorna.js fedex": aggiorna solo quella fonte
+    if (only.length && !only.includes(id)) { if (old.length) { got[id] = old; if (id === 'poste') got.posteOld = true; if (id === 'fedex') got.fedexOld = true; } continue; }
     try {
-      const list = await fn();
+      const list = await fn(prev);
       if (list.length < old.length * 0.5) throw new Error(`solo ${list.length} punti contro ${old.length} di prima`);
       got[id] = list; console.log(id, list.length, 'punti');
     } catch (e) {            // fonte non raggiungibile o risposta sospetta: tengo i punti che avevo
       failed++; console.log(id, 'NON RIUSCITO:', e.message, '- tengo i', old.length, 'punti precedenti');
-      if (old.length) { got[id] = old; if (id === 'poste') got.posteOld = true; }
+      if (old.length) { got[id] = old; if (id === 'poste') got.posteOld = true; if (id === 'fedex') got.fedexOld = true; }
     }
   }
   const ext = (got.poste || []).reduce((b, r) => [Math.min(b[0], r[0]), Math.min(b[1], r[1]), Math.max(b[2], r[0]), Math.max(b[3], r[1])], [90, 180, -90, -180]);
@@ -86,10 +148,10 @@ async function poste() {
   const inPoste = r => r[0] >= ext[0] && r[0] <= ext[2] && r[1] >= ext[1] && r[1] <= ext[3];   // area davvero restituita da Poste
   for (const r of osm) for (const cid of r[2].split(',')) {
     if (cid === 'inpost') continue;                                              // InPost arriva dal suo elenco ufficiale
-    if (got[cid] && (cid !== 'poste' || got.posteOld || inPoste(r))) continue;   // sostituito dalla fonte del corriere
+    if (got[cid] && (cid !== 'poste' || got.posteOld || inPoste(r)) && (cid !== 'fedex' || got.fedexOld || inLig(r))) continue;   // sostituito dalla fonte del corriere
     rows.push([r[0], r[1], cid, r[3], r[4], r[5], r[6], '']);
   }
-  for (const id of ['gls', 'brt', 'poste']) if (got[id]) rows.push(...got[id]);
+  for (const id of ['gls', 'brt', 'poste', 'fedex']) if (got[id]) rows.push(...got[id]);
   if (failed) process.exitCode = 2;        // segnalo l'aggiornamento parziale, ma scrivo comunque il file
   if (rows.length < 500) throw new Error('troppo pochi punti, non sovrascrivo');
   fs.writeFileSync(OUT, JSON.stringify({ updated: new Date().toISOString().slice(0, 10), rows }));

@@ -409,7 +409,7 @@ async function storedPoints(cid, keep) {
     id: r[0] + ',' + r[1], lat: r[0], lon: r[1], name: r[3] || (r[4] === 'L' ? `${c.name} Locker` : c.name),
     kind: r[4] === 'U' && cid !== 'poste' ? KIND.P : KIND[r[4]], addr: r[5], always: r[6] === '24/7', hours: itHours(r[6]),
     days: r[7] ? r[7].split(';').map(d => d ? [...new Set(d.split(','))].map(x => x.split('-').map(Number)) : []) : null,
-    full: cid === 'gls' || cid === 'brt' || (cid === 'poste' && !!(r[7] || r[6] === '24/7')) }));   // full = viene dall'elenco del corriere
+    full: cid === 'gls' || cid === 'brt' || (cid === 'poste' && !!(r[7] || r[6] === '24/7')) || r[8] === 1 }));   // full = viene dall'elenco del corriere
 }
 // Google Places (Text Search): solo se c'è la chiave dell'utente, salvata su questo dispositivo. Copre tutti i corrieri tranne InPost.
 const NAME_RE = { poste: /poste|\bsda\b/i, brt: /\bbrt\b|bartolini|fermopoint/i, ups: /\bups\b/i, dhl: /\bdhl\b/i, gls: /\bgls\b/i, amazon: /amazon/i, fedex: /fedex|\btnt\b/i, inpost: /inpost/i };
