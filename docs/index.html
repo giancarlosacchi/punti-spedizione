@@ -235,29 +235,51 @@ function placeLabel(p) {
 }
 async function reverse(lat, lon) {
   try {
-    const f = (await (await fetch(`https://photon.komoot.io/reverse?lat=${lat}&lon=${lon}`)).json()).features[0];
+    const f = (await (await fetch(`https://photon.komoot.io/reverse?lat=${lat}&lon=${lon}`, { signal: AbortSignal.timeout(4000) })).json()).features[0];
     if (!f) return null; const l = placeLabel(f.properties);
     return [l.main, f.properties.city].filter(Boolean).join(', ');
   } catch { return null; }
 }
+// Mentre scrivi: suggerimenti da Photon, ma solo se risponde in fretta (a volte è molto lento).
+let photonBad = 0;
+async function suggest(q) {
+  if (Date.now() - photonBad < 5 * 60000) return null;
+  const c = S.me || { lat: 44.4072, lon: 8.934 };
+  try {
+    const r = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=5&lat=${c.lat}&lon=${c.lon}&bbox=6.5,35.4,18.6,47.2`, { signal: AbortSignal.timeout(2500) });
+    return (await r.json()).features.map(f => ({ lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0], ...placeLabel(f.properties) }));
+  } catch { photonBad = Date.now(); return null; }
+}
+// Quando premi Cerca: Nominatim (OpenStreetMap), una richiesta sola, con preferenza per la zona in cui sei.
 async function search(q) {
   const c = S.me || { lat: 44.4072, lon: 8.934 };
-  const r = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=5&lat=${c.lat}&lon=${c.lon}&bbox=6.5,35.4,18.6,47.2`);
-  return (await r.json()).features.map(f => ({ lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0], ...placeLabel(f.properties) }));
+  const box = [c.lon - 0.6, c.lat + 0.4, c.lon + 0.6, c.lat - 0.4].map(x => x.toFixed(3)).join(',');
+  try {
+    const r = await fetch(`https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(q)}&format=jsonv2&addressdetails=1&limit=5&countrycodes=it&accept-language=it&viewbox=${box}`, { signal: AbortSignal.timeout(6000) });
+    if (!r.ok) throw 0;
+    return (await r.json()).map(x => {
+      const d = x.address || {}, town = d.city || d.town || d.village || d.municipality || '';
+      const street = [d.road || d.pedestrian || d.square, d.house_number].filter(Boolean).join(' ');
+      const main = [x.name && x.name !== (d.road || '') && x.name !== town ? x.name : '', street].filter(Boolean).join(', ') || x.name || town;
+      return { lat: +x.lat, lon: +x.lon, main, city: main === town ? (d.state || '') : [d.postcode, town].filter(Boolean).join(' ') };
+    });
+  } catch { photonBad = 0; const res = await suggest(q); if (!res) throw new Error('ricerca'); return res; }
 }
 function wireSearch(form, input, list, onPick) {
   let t, n = 0;
-  const run = async () => {
+  const run = async typing => {
     const q = input.value.trim(); if (q.length < 3) { list.innerHTML = ''; return; }
     const my = ++n;
+    if (!typing) list.innerHTML = '<li>Cerco…</li>';
     try {
-      const res = await search(q); if (my !== n) return;
+      const res = typing ? await suggest(q) : await search(q); if (my !== n) return;
+      if (!res) { list.innerHTML = '<li>Premi Cerca sulla tastiera<small>per trovare l’indirizzo scritto</small></li>'; return; }
       list.innerHTML = res.length ? res.map((p, i) => `<li data-i="${i}">${esc(p.main)}<small>${esc(p.city)}</small></li>`).join('') : '<li>Nessun risultato<small>Prova a scrivere anche la città</small></li>';
       list.onclick = e => { const li = e.target.closest('li[data-i]'); if (!li) return; const p = res[li.dataset.i]; n++; list.innerHTML = ''; input.value = p.main; input.blur(); onPick({ ...p, label: [p.main, p.city].filter(Boolean).join(', ') }); };
-    } catch { list.innerHTML = '<li>Ricerca non disponibile<small>Riprova tra poco</small></li>'; }
+    } catch { if (my === n) list.innerHTML = '<li>Ricerca non disponibile<small>Riprova tra poco</small></li>'; }
   };
-  input.addEventListener('input', () => { clearTimeout(t); t = setTimeout(run, 400); });
-  form.addEventListener('submit', e => { e.preventDefault(); clearTimeout(t); run(); });
+  input.addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => run(true), 350); });
+  form.addEventListener('submit', e => { e.preventDefault(); clearTimeout(t); run(false); });
 }
 
 /* ---------- Home ---------- */
