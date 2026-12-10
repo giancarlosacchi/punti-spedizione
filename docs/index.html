@@ -399,7 +399,7 @@ async function inpostAround(c, radius) {
 }
 // Altri corrieri: punti salvati nell'app (punti.json, da OpenStreetMap)
 let DATA = null;
-const loadData = () => DATA || (DATA = fetch('punti.json').then(r => r.ok ? r.json() : { rows: [] }).catch(() => ({ rows: [] })));
+const loadData = () => DATA || (DATA = fetch('punti.json', { cache: 'no-cache' }).then(r => r.ok ? r.json() : { rows: [] }).catch(() => ({ rows: [] })));
 const DAYS = { Mo: 'Lun', Tu: 'Mar', We: 'Mer', Th: 'Gio', Fr: 'Ven', Sa: 'Sab', Su: 'Dom', PH: 'Festivi', off: 'chiuso' };
 const itHours = h => h.replace(/\b(Mo|Tu|We|Th|Fr|Sa|Su|PH|off)\b/g, d => DAYS[d]);
 const KIND = { L: 'Locker', U: 'Ufficio postale', P: 'Negozio' };

@@ -88,7 +88,7 @@ async function fedex(prev) {
         c = cache[id] = { ...p, lat: +la[1], lon: +lo[1], t: now - Math.floor(Math.random() * 10 * 864e5) }; nuovi++;
         } }
       }
-      if (inBox(c.lat, c.lon)) out.push([...row(c.lat, c.lon, 'fedex', p.name || 'Punto FedEx', 'P', p.addr, [[], [], [], [], [], [], []]), 1]);
+      if (inBox(c.lat, c.lon)) out.push([...row(c.lat, c.lon, 'fedex', p.name || 'Punto FedEx', 'P', p.addr.replace(/, Genoa$/, ', Genova'), [[], [], [], [], [], [], []]), 1]);
     }
     for (const id of Object.keys(cache)) if (!seen[id]) delete cache[id];
     if (mancanti) console.log('fedex:', mancanti, 'punti rimandati alla prossima esecuzione');
