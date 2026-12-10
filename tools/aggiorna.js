@@ -38,11 +38,15 @@ async function brt() {
 }
 const GIORNI = ['lun', 'mar', 'mer', 'gio', 'ven', 'sab', 'dom'];
 async function poste() {
-  const out = [], seen = new Set();
+  const out = [], seen = new Set(); let tries = 0;
   for (let offset = 0; offset < 8000; offset += 20) {
     const r = await fetch('https://mapcollection.poste.it/v2/map/geoList', { method: 'POST', headers: { ...UA, 'Content-Type': 'application/json; charset=UTF-8' },
       body: JSON.stringify({ ...POSTE_BOX, tipoPunto: ['PuntoPoste', 'PuntoPosteLocker', 'UfficioPostale'], limit: 20, offset }) });
-    if (!r.ok) throw new Error('poste ' + r.status);
+    if (r.status === 429 && tries < 3) {       // troppe richieste: aspetto quanto chiede il sito e riprovo la stessa pagina
+      tries++; await sleep(Math.min(120, +r.headers.get('retry-after') || 30 * tries) * 1000); offset -= 20; continue;
+    }
+    if (!r.ok) throw new Error('poste ' + r.status + ' alla richiesta ' + (offset / 20 + 1));
+    tries = 0;
     const list = (await r.json()).data?.listaPunti || [];
     for (const p of list) {
       if (seen.has(p.id)) continue; seen.add(p.id);
@@ -56,7 +60,7 @@ async function poste() {
       out.push(row(p.lat, p.lon, 'poste', name, kind, [p.indirizzoPunto, p.citta].filter(Boolean).join(', '), days));
     }
     if (list.length < 20) break;
-    await sleep(250);
+    await sleep(1500);
   }
   return out;
 }
