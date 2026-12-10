@@ -1,0 +1,591 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<title>Punti Spedizione</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Punti">
+<meta name="theme-color" content="#ffffff">
+<link rel="manifest" href="manifest.json">
+<link rel="apple-touch-icon" href="icon.svg">
+<link rel="icon" href="icon.svg">
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+<style>
+  :root {
+    --ink: #16181d; --muted: #6f7480; --line: #e9eaee; --soft: #f4f5f7; --blue: #1a73e8;
+    --safe-t: env(safe-area-inset-top, 0px); --safe-b: env(safe-area-inset-bottom, 0px);
+    --shadow: 0 4px 24px rgba(20, 24, 40, .14);
+  }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  [hidden] { display: none !important; }
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #fff; color: var(--ink);
+    font: 16px/1.35 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  button, input { font: inherit; color: inherit; }
+  button { cursor: pointer; border: 0; background: none; padding: 0; }
+  #map { position: fixed; inset: 0; }
+  .maplibregl-ctrl-attrib { font-size: 10px; }
+
+  /* Pannello in basso */
+  .sheet { position: fixed; left: 0; right: 0; bottom: 0; z-index: 10; background: #fff; max-width: 520px; margin: 0 auto;
+    border-radius: 26px 26px 0 0; box-shadow: var(--shadow); padding: 22px 18px calc(18px + var(--safe-b)); display: none; }
+  .sheet.on { display: block; }
+  h1 { font-size: 26px; font-weight: 800; letter-spacing: -.03em; margin: 0 0 6px; }
+
+  /* Home: posizione + corrieri */
+  .where { display: flex; align-items: center; gap: 7px; width: 100%; text-align: left; color: var(--muted); font-size: 15px; margin-bottom: 16px; }
+  .where b { color: var(--ink); font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .where u { color: var(--blue); text-decoration: none; font-weight: 600; margin-left: auto; flex: none; }
+  .where svg { flex: none; }
+  .spin { display: inline-block; width: 15px; height: 15px; border: 2.5px solid #d6d8de; border-top-color: var(--blue);
+    border-radius: 50%; animation: r .8s linear infinite; flex: none; }
+  @keyframes r { to { transform: rotate(360deg); } }
+  .search { display: flex; align-items: center; gap: 8px; background: var(--soft); border-radius: 14px; padding: 0 14px; height: 50px; }
+  .search input { flex: 1; min-width: 0; border: 0; background: none; outline: none; font-size: 16px; height: 100%; }
+  .search svg { flex: none; color: var(--muted); }
+  .search .x { width: 26px; height: 26px; border-radius: 50%; background: #d6d8de; color: #fff; font-size: 13px; font-weight: 700; flex: none; }
+  .sugg { list-style: none; margin: 6px 0 0; padding: 0; max-height: 34vh; overflow: auto; }
+  .sugg li { padding: 12px 6px; border-bottom: 1px solid var(--line); cursor: pointer; font-weight: 600; font-size: 15px; }
+  .sugg li small { display: block; color: var(--muted); font-weight: 400; }
+  #addr { margin-bottom: 16px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+  .tile { display: flex; align-items: center; gap: 12px; padding: 12px; border-radius: 18px; background: var(--soft);
+    text-align: left; font-weight: 700; font-size: 16px; min-height: 66px; transition: transform .1s; }
+  .tile:active { transform: scale(.96); }
+  .logo { width: 52px; height: 52px; border-radius: 14px; flex: none; display: grid; place-items: center; overflow: hidden; }
+  .logo.light { box-shadow: inset 0 0 0 1px var(--line); }
+  .logo img, .logo i { display: block; width: 78%; height: 78%; object-fit: contain; }
+  .tile { position: relative; }
+  .tile.picked { box-shadow: inset 0 0 0 2.5px var(--blue); background: #eaf2fe; }
+  .tile.picked::after { content: "✓"; position: absolute; top: 7px; right: 9px; width: 20px; height: 20px; border-radius: 50%;
+    background: var(--blue); color: #fff; font-size: 12px; font-weight: 800; display: grid; place-items: center; }
+  .btn:disabled { background: var(--soft); color: var(--muted); }
+  .keylink { display: block; margin: 12px auto 0; color: var(--muted); font-size: 13.5px; font-weight: 600; }
+  #key-form { margin-top: 10px; }
+  .save { flex: none; padding: 8px 14px; border-radius: 11px; background: var(--ink); color: #fff; font-weight: 700; font-size: 14px; }
+  .glinks { margin: 12px 0 0; font-size: 14px; color: var(--muted); text-align: center; }
+  .glinks a { color: var(--blue); font-weight: 600; text-decoration: none; }
+
+  /* Schermata mappa */
+  .top { position: fixed; top: 0; left: 0; right: 0; z-index: 10; max-width: 520px; margin: 0 auto;
+    padding: calc(12px + var(--safe-t)) 12px 0; display: none; pointer-events: none; }
+  .top.on { display: block; }
+  .top > * { pointer-events: auto; }
+  .row { display: flex; gap: 10px; }
+  .round { width: 50px; height: 50px; border-radius: 50%; background: #fff; box-shadow: var(--shadow); display: grid; place-items: center; flex: none; }
+  .top .search { flex: 1; background: #fff; box-shadow: var(--shadow); border-radius: 25px; }
+  .top .sugg { background: #fff; border-radius: 18px; box-shadow: var(--shadow); margin-top: 8px; padding: 0 12px; }
+  .top .sugg:empty { display: none; }
+  .here { display: block; margin: 12px auto 0; padding: 11px 20px; border-radius: 22px; background: var(--ink); color: #fff;
+    font-weight: 700; font-size: 14px; box-shadow: var(--shadow); }
+
+  .head { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; }
+  .head .logo { width: 40px; height: 40px; border-radius: 11px; }
+  #res-logo { flex: none; }
+  .head b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 17px; font-weight: 800; letter-spacing: -.01em; display: block; }
+  .head div span { color: var(--muted); font-size: 13.5px; display: block; }
+  .pill { flex: none; display: flex; align-items: center; gap: 6px; padding: 10px 14px; border-radius: 20px; background: var(--ink); color: #fff; font-weight: 700; font-size: 14px; }
+  .pill.on { background: var(--soft); color: var(--ink); }
+  .card { border-radius: 20px; background: var(--soft); padding: 16px; }
+  .card .tag { font-size: 12px; font-weight: 700; color: var(--blue); text-transform: uppercase; letter-spacing: .04em; }
+  .card h2 { font-size: 19px; font-weight: 800; letter-spacing: -.02em; margin: 3px 0 3px; }
+  .card p { margin: 0; color: var(--muted); font-size: 14px; }
+  .soon { color: #c96a00 !important; font-weight: 700; }
+  .open { color: #12803c !important; font-weight: 700; } .closed { color: #c62828 !important; font-weight: 700; }
+  .card .st { margin-top: 8px; font-size: 14.5px; }
+  .hours { border-collapse: collapse; margin-top: 4px; font-size: 13.5px; color: var(--muted); }
+  .hours th { text-align: left; font-weight: 600; padding: 1px 12px 1px 0; color: var(--ink); white-space: nowrap; vertical-align: top; }
+  .hours td { padding: 1px 0; }
+  .btn { display: block; width: 100%; padding: 15px; border-radius: 16px; background: var(--blue); color: #fff;
+    font-weight: 700; font-size: 17px; text-align: center; text-decoration: none; margin-top: 14px; }
+  .link { display: block; text-align: center; color: var(--blue); font-weight: 600; font-size: 14.5px; text-decoration: none; padding: 13px 0 2px; }
+  .list { list-style: none; margin: 4px 0 0; padding: 0; max-height: 46vh; overflow: auto; -webkit-overflow-scrolling: touch; }
+  .list li { display: flex; gap: 12px; align-items: flex-start; padding: 13px 8px; border-top: 1px solid var(--line); cursor: pointer; }
+  .list li.on { background: var(--soft); border-radius: 18px; border-color: transparent; padding: 14px 12px; }
+  .list li.on + li { border-color: transparent; }
+  .list .num { flex: none; width: 24px; height: 24px; border-radius: 50%; color: #fff; font-size: 12px; font-weight: 800; display: grid; place-items: center; margin-top: 1px; }
+  .list li.shut .num { background: #b5b9c2 !important; }
+  .list li.shut b { color: var(--muted); }
+  .list .body { flex: 1; min-width: 0; }
+  .list .who { display: block; font-style: normal; font-size: 11.5px; font-weight: 800; text-transform: uppercase; letter-spacing: .04em; filter: brightness(.85); }
+  .list b { display: block; font-size: 15.5px; font-weight: 700; }
+  .list li.on b { font-size: 17px; font-weight: 800; letter-spacing: -.01em; }
+  .list .body > span { display: block; color: var(--muted); font-size: 13.5px; }
+  .list li:not(.on) .body > span:first-of-type { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .list em { font-style: normal; font-weight: 700; font-size: 14px; flex: none; margin-top: 2px; }
+  .list .btn { margin-top: 12px; padding: 13px; font-size: 16px; }
+  .list p { margin: 4px 0 0; color: var(--muted); font-size: 13.5px; }
+
+  /* Marker */
+  .dot { width: 22px; height: 22px; border-radius: 50%; border: 3px solid #fff; box-shadow: 0 1px 6px rgba(0,0,0,.35); cursor: pointer; }
+  .dot.shut { background: #b5b9c2 !important; }
+  .dot.sel { width: 40px; height: 40px; border-width: 4px; box-shadow: 0 3px 12px rgba(0,0,0,.4); }
+  .me { width: 20px; height: 20px; border-radius: 50%; background: var(--blue); border: 3px solid #fff;
+    box-shadow: 0 0 0 7px rgba(26,115,232,.22), 0 1px 6px rgba(0,0,0,.3); }
+  .flag { width: 18px; height: 18px; border-radius: 5px; background: var(--ink); border: 3px solid #fff; box-shadow: 0 1px 6px rgba(0,0,0,.4); }
+</style>
+</head>
+<body>
+<div id="map"></div>
+
+<!-- Home: un tocco sul corriere e si va alla mappa -->
+<section class="sheet on" id="home">
+  <h1>Con chi spedisci?</h1>
+  <button class="where" id="where"><span class="spin"></span><span>Ti sto localizzando…</span></button>
+  <div id="addr" hidden>
+    <form class="search" id="addr-form">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
+      <input id="addr-input" placeholder="Scrivi dove ti trovi" autocomplete="off" enterkeyhint="search">
+    </form>
+    <ul class="sugg" id="addr-sugg"></ul>
+  </div>
+  <div class="grid" id="carriers"></div>
+  <button class="btn" id="go" disabled>Scegli uno o più corrieri</button>
+  <button class="keylink" id="key-open" hidden></button>
+  <form class="search" id="key-form" hidden>
+    <input id="key-input" placeholder="Incolla qui la chiave Google" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <button class="save">Salva</button>
+  </form>
+</section>
+
+<!-- Mappa -->
+<div class="top" id="top">
+  <div class="row">
+    <button class="round" id="back" aria-label="Cambia corriere">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><path d="M15 5l-7 7 7 7"/></svg>
+    </button>
+    <form class="search" id="dest-form">
+      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
+      <input id="dest-input" placeholder="Percorso: dove devi andare?" autocomplete="off" enterkeyhint="search">
+      <button type="button" class="x" id="dest-clear" hidden aria-label="Togli destinazione">✕</button>
+    </form>
+  </div>
+  <ul class="sugg" id="dest-sugg"></ul>
+  <button class="here" id="here" hidden>Cerca in questa zona</button>
+</div>
+<section class="sheet" id="res">
+  <div class="head"><span id="res-logo"></span><div style="flex:1;min-width:0"><b id="res-title"></b><span id="res-sub"></span></div>
+    <button class="pill" id="route-btn"></button></div>
+  <div id="gmaps"></div>
+  <ul class="list" id="list"></ul>
+</section>
+
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<script>
+'use strict';
+const CARRIERS = [
+  { id: 'inpost', name: 'InPost',      abbr: 'INP', color: '#f2b100', gq: 'InPost Locker' },
+  { id: 'poste',  name: 'Poste / SDA', abbr: 'PT',  color: '#0a4fc4', gq: 'Poste Italiane Punto Poste' },
+  { id: 'brt',    name: 'BRT',         abbr: 'BRT', color: '#d6001c', gq: 'BRT Fermopoint' },
+  { id: 'ups',    name: 'UPS',         abbr: 'UPS', color: '#5a3a1e', gq: 'UPS Access Point' },
+  { id: 'dhl',    name: 'DHL',         abbr: 'DHL', color: '#d40511', gq: 'DHL Service Point' },
+  { id: 'gls',    name: 'GLS',         abbr: 'GLS', color: '#1b2f8f', gq: 'GLS Parcel Shop' },
+  { id: 'amazon', name: 'Amazon',      abbr: 'AMZ', color: '#f08c00', gq: 'Amazon Locker' },
+  { id: 'fedex',  name: 'FedEx / TNT', abbr: 'FDX', color: '#4d148c', gq: 'FedEx punto di ritiro' },
+];
+// Loghi: file a colori (img) oppure sagoma a tinta unita (mask) su fondo del marchio
+const LOGO = {
+  inpost: { img: 1, bg: '#fff' }, poste: { img: 1, bg: '#fff' }, brt: { img: 1, bg: '#fff' }, gls: { img: 1, bg: '#fff' },
+  ups: { fg: '#ffb500', bg: '#351c15' }, dhl: { fg: '#d40511', bg: '#ffcc00' }, fedex: { fg: '#4d148c', bg: '#fff' }, amazon: { fg: '#111', bg: '#fff' },
+};
+function logoHtml(id) {
+  const l = LOGO[id], u = `loghi/${id}.svg`;
+  return `<span class="logo${l.bg === '#fff' ? ' light' : ''}" style="background:${l.bg}">` +
+    (l.img ? `<img src="${u}" alt="">` : `<i style="background:${l.fg};-webkit-mask:url(${u}) center/contain no-repeat;mask:url(${u}) center/contain no-repeat"></i>`) + '</span>';
+}
+const byId = Object.fromEntries(CARRIERS.map(c => [c.id, c]));
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const PIN = '<svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2a7 7 0 0 0-7 7c0 5 7 13 7 13s7-8 7-13a7 7 0 0 0-7-7zm0 9.5A2.5 2.5 0 1 1 12 6.5a2.5 2.5 0 0 1 0 5z"/></svg>';
+
+const S = { me: null, carrier: null, dest: null, points: [], sel: null, req: 0, last: null, markers: [] };
+
+/* ---------- Mappa ---------- */
+const map = new maplibregl.Map({ container: 'map', style: 'https://tiles.openfreemap.org/styles/positron', center: [8.934, 44.4072], zoom: 12, attributionControl: { compact: true } });
+map.dragRotate.disable(); map.touchZoomRotate.disableRotation();
+const mapReady = new Promise(r => map.on('load', () => {
+  map.addSource('route', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+  map.addLayer({ id: 'route-case', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#fff', 'line-width': 9 } });
+  map.addLayer({ id: 'route', type: 'line', source: 'route', layout: { 'line-cap': 'round', 'line-join': 'round' }, paint: { 'line-color': '#1a73e8', 'line-width': 5 } });
+  r();
+}));
+const el = cls => Object.assign(document.createElement('div'), { className: cls });
+let meMarker = null, destMarker = null;
+const sheetH = () => document.querySelector('.sheet.on')?.offsetHeight || 0;
+function goTo(p, zoom) { map.easeTo({ center: [p.lon, p.lat], zoom: Math.max(zoom, map.getZoom()), offset: [0, -sheetH() / 2 + 30], duration: 500 }); }
+function fit(pts) {
+  const b = new maplibregl.LngLatBounds(); pts.forEach(p => b.extend([p.lon, p.lat]));
+  map.fitBounds(b, { padding: { top: 100, bottom: sheetH() + 30, left: 40, right: 40 }, maxZoom: 16, duration: 500 });
+}
+async function setRoute(line) {
+  await mapReady;
+  map.getSource('route').setData(line ? { type: 'Feature', geometry: { type: 'LineString', coordinates: line.map(p => [p.lon, p.lat]) } } : { type: 'FeatureCollection', features: [] });
+}
+function show(id) {
+  $('home').classList.toggle('on', id === 'home'); $('res').classList.toggle('on', id === 'res'); $('top').classList.toggle('on', id === 'res');
+}
+
+/* ---------- Ricerca indirizzi (Photon / OpenStreetMap) ---------- */
+function placeLabel(p) {
+  const street = [p.street || (p.type !== 'house' ? p.name : ''), p.housenumber].filter(Boolean).join(' ');
+  const main = street || p.name || p.city || '';
+  const city = [p.postcode, p.city || p.county].filter(Boolean).join(' ');
+  return { main, city: city === main ? (p.state || '') : city };
+}
+async function reverse(lat, lon) {
+  try {
+    const f = (await (await fetch(`https://photon.komoot.io/reverse?lat=${lat}&lon=${lon}`)).json()).features[0];
+    if (!f) return null; const l = placeLabel(f.properties);
+    return [l.main, f.properties.city].filter(Boolean).join(', ');
+  } catch { return null; }
+}
+async function search(q) {
+  const c = S.me || { lat: 44.4072, lon: 8.934 };
+  const r = await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&limit=5&lat=${c.lat}&lon=${c.lon}&bbox=6.5,35.4,18.6,47.2`);
+  return (await r.json()).features.map(f => ({ lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0], ...placeLabel(f.properties) }));
+}
+function wireSearch(form, input, list, onPick) {
+  let t, n = 0;
+  const run = async () => {
+    const q = input.value.trim(); if (q.length < 3) { list.innerHTML = ''; return; }
+    const my = ++n;
+    try {
+      const res = await search(q); if (my !== n) return;
+      list.innerHTML = res.length ? res.map((p, i) => `<li data-i="${i}">${esc(p.main)}<small>${esc(p.city)}</small></li>`).join('') : '<li>Nessun risultato<small>Prova a scrivere anche la città</small></li>';
+      list.onclick = e => { const li = e.target.closest('li[data-i]'); if (!li) return; const p = res[li.dataset.i]; n++; list.innerHTML = ''; input.value = p.main; input.blur(); onPick({ ...p, label: [p.main, p.city].filter(Boolean).join(', ') }); };
+    } catch { list.innerHTML = '<li>Ricerca non disponibile<small>Riprova tra poco</small></li>'; }
+  };
+  input.addEventListener('input', () => { clearTimeout(t); t = setTimeout(run, 400); });
+  form.addEventListener('submit', e => { e.preventDefault(); clearTimeout(t); run(); });
+}
+
+/* ---------- Home ---------- */
+function setMe(lat, lon, label) {
+  S.me = { lat, lon };
+  if (!meMarker) meMarker = new maplibregl.Marker({ element: el('me') }).setLngLat([lon, lat]).addTo(map); else meMarker.setLngLat([lon, lat]);
+  $('where').innerHTML = `${PIN}<b>${esc(label || 'Posizione trovata')}</b><u>Cambia</u>`;
+  $('addr').hidden = true; S.locating = false;
+  goTo(S.me, 14.5);
+  if (S.pending) { S.pending = false; openCarriers([...S.picked]); }
+}
+function askAddress(msg) {
+  S.locating = false;
+  if (S.pending) msg = 'Ora scrivi dove ti trovi e ti mostro i punti.';
+  $('where').innerHTML = `<span>${esc(msg)}</span>`;
+  $('addr').hidden = false;
+}
+function locate() {
+  if (!navigator.geolocation) return askAddress('Scrivi dove ti trovi per iniziare.');
+  S.locating = true;
+  navigator.geolocation.getCurrentPosition(async pos => {
+    const { latitude: lat, longitude: lon } = pos.coords;
+    setMe(lat, lon, '');
+    const label = await reverse(lat, lon);
+    if (label && S.me.lat === lat) $('where').querySelector('b').textContent = label;
+  }, () => askAddress('Non riesco a vedere la tua posizione: scrivi dove ti trovi.'),
+  { enableHighAccuracy: true, timeout: 12000, maximumAge: 30000 });
+}
+$('where').onclick = () => { if (!S.me && !$('addr').hidden) return; $('addr').hidden = !$('addr').hidden; if (!$('addr').hidden) $('addr-input').focus(); };
+wireSearch($('addr-form'), $('addr-input'), $('addr-sugg'), p => { $('addr-input').value = ''; setMe(p.lat, p.lon, p.label); });
+$('carriers').innerHTML = CARRIERS.map(c => `<button class="tile" data-id="${c.id}">${logoHtml(c.id)}${c.name}</button>`).join('');
+S.picked = new Set();
+try { JSON.parse(localStorage.getItem('picked') || '[]').forEach(id => byId[id] && S.picked.add(id)); } catch {}
+function drawPicked() {
+  document.querySelectorAll('.tile').forEach(t => t.classList.toggle('picked', S.picked.has(t.dataset.id)));
+  const n = S.picked.size, go = $('go');
+  go.disabled = !n;
+  go.textContent = !n ? 'Scegli uno o più corrieri' : n === 1 ? `Vedi i punti ${byId[[...S.picked][0]].name}` : `Vedi i punti di ${n} corrieri`;
+}
+$('carriers').onclick = e => {
+  const b = e.target.closest('.tile'); if (!b) return;
+  const id = b.dataset.id; S.picked.has(id) ? S.picked.delete(id) : S.picked.add(id);
+  try { localStorage.setItem('picked', JSON.stringify([...S.picked])); } catch {}
+  drawPicked();
+};
+$('go').onclick = () => {
+  if (S.me) return openCarriers([...S.picked]);
+  S.pending = true;   // corrieri scelti prima della posizione: parto appena so dove sei
+  if (S.locating) $('where').innerHTML = '<span class="spin"></span><span>Cerco la tua posizione, poi ti mostro i punti…</span>';
+  else { askAddress(''); $('addr-input').focus(); }
+};
+drawPicked();
+function drawKey() { $('key-open').textContent = getKey() ? 'Elenco completo attivo · cambia chiave Google' : "Per l'elenco completo: aggiungi la chiave Google"; }
+$('key-open').onclick = () => { const f = $('key-form'); f.hidden = !f.hidden; $('key-input').value = getKey(); if (!f.hidden) $('key-input').focus(); };
+$('key-form').onsubmit = e => {
+  e.preventDefault();
+  try { const v = $('key-input').value.trim(); v ? localStorage.setItem('gkey', v) : localStorage.removeItem('gkey'); } catch {}
+  gCache.clear(); $('key-form').hidden = true; drawKey();
+};
+drawKey();
+
+/* ---------- Geometria ---------- */
+const rad = d => d * Math.PI / 180;
+function dist(a, b) {
+  const h = Math.sin(rad(b.lat - a.lat) / 2) ** 2 + Math.cos(rad(a.lat)) * Math.cos(rad(b.lat)) * Math.sin(rad(b.lon - a.lon) / 2) ** 2;
+  return 12742000 * Math.asin(Math.sqrt(h));
+}
+function alongRoute(p, line, cum) {   // deviazione dal percorso e progressivo lungo la strada (metri)
+  const kx = Math.cos(rad(p.lat)) * 111320, ky = 110540;
+  let best = Infinity, at = 0;
+  for (let i = 0; i < line.length - 1; i++) {
+    const ax = (line[i].lon - p.lon) * kx, ay = (line[i].lat - p.lat) * ky, bx = (line[i + 1].lon - p.lon) * kx, by = (line[i + 1].lat - p.lat) * ky;
+    const dx = bx - ax, dy = by - ay, len2 = dx * dx + dy * dy, t = len2 ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / len2)) : 0;
+    const d = Math.hypot(ax + t * dx, ay + t * dy);
+    if (d < best) { best = d; at = cum[i] + t * (cum[i + 1] - cum[i]); }
+  }
+  return { off: best, at };
+}
+// Deviazione reale in auto per ogni punto: (io -> punto) + (punto -> destinazione) - (io -> destinazione)
+async function addDetours(pts, dest) {
+  const list = pts.slice(0, 60), coords = [S.me, dest, ...list].map(p => p.lon.toFixed(5) + ',' + p.lat.toFixed(5)).join(';');
+  const base = 'https://router.project-osrm.org/table/v1/driving/' + coords + '?annotations=duration,distance&';
+  const [a, b] = await Promise.all([fetch(base + 'sources=0').then(r => r.json()), fetch(base + 'destinations=1').then(r => r.json())]);
+  if (a.code !== 'Ok' || b.code !== 'Ok') throw new Error('table');
+  const t0 = a.durations[0][1], d0 = a.distances[0][1];
+  list.forEach((p, i) => {
+    const t = a.durations[0][i + 2], t2 = b.durations[i + 2][0];
+    if (t == null || t2 == null) return;
+    p.detT = Math.max(0, t + t2 - t0); p.detD = Math.max(0, a.distances[0][i + 2] + b.distances[i + 2][0] - d0); p.toT = t;
+  });
+}
+const fmtDet = p => p.detT == null ? '+' + fmt(p.off) : p.detT < 45 ? 'di strada' : '+' + Math.round(p.detT / 60) + ' min';
+const fmt = m => m < 950 ? `${Math.max(10, Math.round(m / 10) * 10)} m` : `${(m / 1000).toFixed(m < 9950 ? 1 : 0).replace('.', ',')} km`;
+
+/* ---------- Dati ---------- */
+// Orari: per ogni giorno (0 = lunedì) le fasce [inizio, fine] in minuti
+const DAY_KEYS = ['monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday', 'sunday'], DAY_IT = ['Lun', 'Mar', 'Mer', 'Gio', 'Ven', 'Sab', 'Dom'];
+const hm = m => String(Math.floor(m / 60) % 24).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0');
+function week(ext) {
+  if (!ext) return null;
+  const days = DAY_KEYS.map(k => (ext[k] || []).map(x => [x.start, x.end]).sort((a, b) => a[0] - b[0]));
+  return days.some(d => d.length) ? days : null;
+}
+const dayText = d => d.length ? d.map(x => hm(x[0]) + '–' + hm(x[1])).join(', ') : 'chiuso';
+function weekLines(days) {   // raggruppa i giorni consecutivi con lo stesso orario: "Lun–Ven 09:00–13:00"
+  const out = [];
+  days.forEach((d, i) => { const t = dayText(d), last = out.at(-1); if (last && last.t === t) last.to = i; else out.push({ from: i, to: i, t }); });
+  return out.map(g => [g.from === g.to ? DAY_IT[g.from] : DAY_IT[g.from] + '–' + DAY_IT[g.to], g.t]);
+}
+function openNow(p) {        // { open, text } oppure null se gli orari non sono noti
+  if (p.always) return { open: true, text: 'Aperto 24 ore, tutti i giorni' };
+  if (!p.days) return null;
+  const now = new Date(), today = (now.getDay() + 6) % 7, m = now.getHours() * 60 + now.getMinutes();
+  const cur = p.days[today].find(x => m >= x[0] && m < x[1]);
+  if (cur) { const left = cur[1] - m; return left <= 60 ? { open: true, soon: true, text: `Chiude tra ${left} min · alle ${hm(cur[1])}` } : { open: true, text: 'Aperto · chiude alle ' + hm(cur[1]) }; }
+  const later = p.days[today].find(x => x[0] > m);
+  if (later) return { open: false, text: 'Chiuso · apre alle ' + hm(later[0]) };
+  for (let k = 1; k <= 7; k++) { const d = (today + k) % 7; if (p.days[d].length) return { open: false, text: `Chiuso · apre ${k === 1 ? 'domani' : DAY_IT[d]} alle ${hm(p.days[d][0][0])}` }; }
+  return { open: false, text: 'Chiuso' };
+}
+function statusHtml(p) { const o = openNow(p); return o ? `<span class="${o.soon ? 'soon' : o.open ? 'open' : 'closed'}">${o.text}</span>` : ''; }
+function hoursHtml(p) {
+  if (p.always) return '';
+  if (p.days) { const today = (new Date().getDay() + 6) % 7; return '<table class="hours">' + weekLines(p.days).map(([d, t], i, a) => `<tr><th>${d}</th><td>${t}</td></tr>`).join('') + '</table>'; }
+  return p.hours ? `<p>Orari: ${esc(p.hours)}</p>` : '<p>Orari non disponibili per questo punto</p>';
+}
+
+// InPost: elenco ufficiale pubblico
+async function inpostAround(c, radius) {
+  const r = await fetch(`https://api-it-points.easypack24.net/v1/points?relative_point=${c.lat},${c.lon}&max_distance=${Math.round(radius)}&per_page=100&status=Operating`);
+  if (!r.ok) throw new Error('inpost');
+  return (await r.json()).items.map(i => {
+    const locker = i.type.includes('parcel_locker');
+    return { id: i.name, lat: i.location.latitude, lon: i.location.longitude,
+      name: locker ? 'InPost Locker' : (i.location_description || 'InPost Point').replace(/^presso\s+/i, ''), kind: locker ? 'Locker' : 'Negozio',
+      addr: [i.address?.line1, i.address?.line2].filter(Boolean).join(', '), always: !!i.location_247 || (locker && !i.operating_hours_extended?.customer),
+      days: week(i.operating_hours_extended?.customer), hours: i.opening_hours || '' };
+  });
+}
+// Altri corrieri: punti salvati nell'app (punti.json, da OpenStreetMap)
+let DATA = null;
+const loadData = () => DATA || (DATA = fetch('punti.json').then(r => r.ok ? r.json() : { rows: [] }).catch(() => ({ rows: [] })));
+const DAYS = { Mo: 'Lun', Tu: 'Mar', We: 'Mer', Th: 'Gio', Fr: 'Ven', Sa: 'Sab', Su: 'Dom', PH: 'Festivi', off: 'chiuso' };
+const itHours = h => h.replace(/\b(Mo|Tu|We|Th|Fr|Sa|Su|PH|off)\b/g, d => DAYS[d]);
+const KIND = { L: 'Locker', U: 'Ufficio postale', P: 'Negozio' };
+async function storedPoints(cid, keep) {
+  const c = byId[cid];
+  return (await loadData()).rows.filter(r => r[2].split(',').includes(cid) && keep({ lat: r[0], lon: r[1] })).map(r => ({
+    id: r[0] + ',' + r[1], lat: r[0], lon: r[1], name: r[3] || (r[4] === 'L' ? `${c.name} Locker` : c.name),
+    kind: r[4] === 'U' && cid !== 'poste' ? KIND.P : KIND[r[4]], addr: r[5], always: r[6] === '24/7', hours: itHours(r[6]),
+    days: r[7] ? r[7].split(';').map(d => d ? [...new Set(d.split(','))].map(x => x.split('-').map(Number)) : []) : null,
+    full: cid === 'gls' || cid === 'brt' || (cid === 'poste' && !!(r[7] || r[6] === '24/7')) }));   // full = viene dall'elenco del corriere
+}
+// Google Places (Text Search): solo se c'è la chiave dell'utente, salvata su questo dispositivo. Copre tutti i corrieri tranne InPost.
+const NAME_RE = { poste: /poste|\bsda\b/i, brt: /\bbrt\b|bartolini|fermopoint/i, ups: /\bups\b/i, dhl: /\bdhl\b/i, gls: /\bgls\b/i, amazon: /amazon/i, fedex: /fedex|\btnt\b/i, inpost: /inpost/i };
+function getKey() { try { return localStorage.getItem('gkey') || ''; } catch { return ''; } }
+const gCache = new Map();
+function gWeek(periods) {       // orari Google (0 = domenica) -> settimana dell'app (0 = lunedì)
+  if (!periods?.length) return { days: null };
+  if (periods.length === 1 && !periods[0].close) return { always: true, days: null };
+  const days = [[], [], [], [], [], [], []];
+  for (const p of periods) {
+    if (!p.open || !p.close) continue;
+    const a = p.open.hour * 60 + (p.open.minute || 0); let b = p.close.hour * 60 + (p.close.minute || 0);
+    if (p.close.day !== p.open.day || b <= a) b = 1440;
+    days[(p.open.day + 6) % 7].push([a, b]);
+  }
+  days.forEach(d => d.sort((x, y) => x[0] - y[0]));
+  return { days };
+}
+async function gSearch(cid, c, radius) {
+  const ck = [cid, c.lat.toFixed(3), c.lon.toFixed(3), Math.round(radius / 500)].join('|');
+  if (gCache.has(ck)) return gCache.get(ck);
+  const r = await fetch('https://places.googleapis.com/v1/places:searchText', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'X-Goog-Api-Key': getKey(),
+      'X-Goog-FieldMask': 'places.id,places.displayName,places.formattedAddress,places.location,places.regularOpeningHours.periods' },
+    body: JSON.stringify({ textQuery: byId[cid].gq, languageCode: 'it', regionCode: 'IT', pageSize: 20, rankPreference: 'DISTANCE',
+      locationBias: { circle: { center: { latitude: c.lat, longitude: c.lon }, radius: Math.min(50000, Math.max(500, radius)) } } }),
+  });
+  if (!r.ok) throw new Error('google');
+  const others = Object.keys(NAME_RE).filter(k => k !== cid);
+  const pts = ((await r.json()).places || []).map(x => {
+    const name = x.displayName?.text || byId[cid].name, mine = NAME_RE[cid].test(name);
+    if (!mine && others.some(k => NAME_RE[k].test(name))) return null;      // è il punto di un altro corriere
+    return { id: x.id, lat: x.location.latitude, lon: x.location.longitude, name,
+      kind: /locker/i.test(name) ? 'Locker' : mine ? 'Punto di ritiro' : 'Negozio (verifica che sia un punto ' + byId[cid].name + ')',
+      addr: (x.formattedAddress || '').replace(/, Italia$/, ''), hours: '', ...gWeek(x.regularOpeningHours?.periods) };
+  }).filter(Boolean);
+  gCache.set(ck, pts); return pts;
+}
+async function googlePoints(cid, { center, radius, line }) {
+  if (!line) return gSearch(cid, center, radius);
+  const total = line.cum.at(-1), step = Math.max(2000, total / 4), samples = [];
+  for (let d = 0, i = 0; d <= total; d += step) { while (i < line.cum.length - 1 && line.cum[i] < d) i++; samples.push(line.pts[i]); }
+  samples.push(line.pts.at(-1));
+  const all = (await Promise.all(samples.map(p => gSearch(cid, p, step / 2 + radius)))).flat(), seen = new Set();
+  return all.filter(p => !seen.has(p.id) && seen.add(p.id));
+}
+async function getPoints(cid, { center, radius, line }) {
+  if (cid !== 'inpost' && getKey()) { try { return await googlePoints(cid, { center, radius, line }); } catch { S.gerr = true; } }
+  if (cid === 'inpost') {
+    if (!line) return inpostAround(center, radius);
+    const total = line.cum.at(-1), step = Math.max(1500, total / 10), samples = [];
+    for (let d = 0, i = 0; d <= total; d += step) { while (i < line.cum.length - 1 && line.cum[i] < d) i++; samples.push(line.pts[i]); }
+    samples.push(line.pts.at(-1));
+    const all = (await Promise.all(samples.map(p => inpostAround(p, step / 2 + radius).catch(() => [])))).flat(), seen = new Set();
+    return all.filter(p => !seen.has(p.id) && seen.add(p.id));
+  }
+  if (!line) return storedPoints(cid, p => Math.abs(p.lat - center.lat) < radius / 100000 && dist(center, p) <= radius);
+  const pad = radius / 70000, b = line.pts.reduce((b, p) => [Math.min(b[0], p.lat), Math.min(b[1], p.lon), Math.max(b[2], p.lat), Math.max(b[3], p.lon)], [90, 180, -90, -180]);
+  return storedPoints(cid, p => p.lat >= b[0] - pad && p.lat <= b[2] + pad && p.lon >= b[1] - pad && p.lon <= b[3] + pad);
+}
+
+/* ---------- Risultati ---------- */
+const title = () => S.carriers.map(id => byId[id].name).join(' · ');
+function openCarriers(ids) {
+  S.carriers = CARRIERS.map(c => c.id).filter(id => ids.includes(id)); S.dest = null;
+  $('res-logo').innerHTML = S.carriers.length === 1 ? logoHtml(S.carriers[0]) : '';
+  $('dest-input').value = ''; $('dest-clear').hidden = true; $('dest-sugg').innerHTML = ''; $('here').hidden = true;
+  show('res'); setRoute(null); drawRouteBtn();
+  run({ center: S.me, radius: 3000, near: true });
+}
+function clearMarkers() { S.markers.forEach(m => m.remove()); S.markers = []; }
+function loading(text) { $('res-title').textContent = title(); $('res-sub').innerHTML = `<span class="spin" style="vertical-align:-3px;margin-right:6px"></span>${text}`; $('gmaps').hidden = true; $('list').innerHTML = ''; }
+
+async function run(opts) {
+  const my = ++S.req, list = S.carriers; S.last = opts;
+  // tutti i corrieri scelti insieme; ogni punto ricorda il suo corriere
+  const fetchAll = async o => {
+    const res = await Promise.allSettled(list.map(cid => getPoints(cid, o)));
+    if (res.every(r => r.status === 'rejected')) throw new Error('dati');
+    return res.flatMap((r, i) => r.status === 'fulfilled' ? r.value.map(p => ({ ...p, cid: list[i], id: list[i] + ':' + p.id })) : []);
+  };
+  $('here').hidden = true; clearMarkers(); loading('Cerco i punti…');
+  let pts = [], failed = false; S.gerr = false;
+  try {
+    pts = await fetchAll(opts.line ? { ...opts, radius: 500 } : opts);
+    if (opts.near && pts.length < 3) { opts.radius = 8000; pts = await fetchAll(opts); }
+  } catch { failed = true; }
+  if (my !== S.req) return;
+  pts.forEach(p => { p.d = dist(S.me, p); if (opts.line) Object.assign(p, alongRoute(p, opts.line.pts, opts.line.cum)); else p.dc = dist(opts.center, p); });
+  if (opts.line && !pts.some(p => p.off <= opts.radius)) opts.radius = 500;
+  pts = (opts.line ? pts.filter(p => p.off <= opts.radius) : pts.filter(p => p.dc <= opts.radius)).sort((a, b) => a.d - b.d);
+  if (opts.line && pts.length) {     // percorso: ordino per quanto devo deviare in auto, non per distanza in linea d'aria
+    try { await addDetours(pts, S.dest); } catch {}
+    if (my !== S.req) return;
+    const key = p => p.detT != null ? p.detT : 1e6 + p.off;
+    pts.sort((a, b) => key(a) - key(b));
+  }
+  S.points = pts = pts.slice(0, 120);
+  S.sel = !pts.length ? null : (pts.find(p => openNow(p)?.open !== false) || pts[0]).id;
+
+  const n = pts.length, where = opts.line ? `lungo la strada, dal meno fuori mano` : opts.zone ? 'in questa zona' : 'vicino a te';
+  $('res-title').textContent = title();
+  $('res-sub').textContent = failed ? 'Non riesco a caricare i punti, riprova tra poco' : n ? `${n} ${n === 1 ? 'punto' : 'punti'} ${where}${opts.info ? ' · ' + opts.info : ''}` : `Nessun punto in elenco ${where}`;
+  // Per i corrieri senza elenco ufficiale, la ricerca completa è su Google Maps
+  const g = $('gmaps'), ctr = opts.line ? S.dest : opts.center;
+  const gUrl = cid => `https://www.google.com/maps/search/${encodeURIComponent(byId[cid].gq)}/@${ctr.lat},${ctr.lon},14z`;
+  const complete = getKey() && !S.gerr;      // con la chiave Google l'elenco è completo: niente rimandi
+  // rimando a Google Maps solo per i corrieri senza punti o con elenco non ufficiale
+  const need = complete ? [] : list.filter(cid => { const mine = pts.filter(p => p.cid === cid); return !mine.length || (cid !== 'inpost' && !mine.some(p => p.full)); });
+  if (list.length === 1) {
+    const c = byId[list[0]];
+    g.innerHTML = need.length ? `<a class="${n ? 'link' : 'btn'}" href="${gUrl(c.id)}" target="_blank" rel="noopener">${n ? `Cerca altri punti ${c.name} su Google Maps` : `Cerca ${c.name} su Google Maps`}</a>` : '';
+  } else g.innerHTML = need.length ? '<p class="glinks">Elenco incompleto, cerca anche su Google Maps: ' + need.map(cid => `<a href="${gUrl(cid)}" target="_blank" rel="noopener">${byId[cid].name}</a>`).join(' · ') + '</p>' : '';
+  if (S.gerr) g.innerHTML = '<p class="glinks" style="color:#c62828">Google non ha accettato la chiave: mostro un elenco ridotto. Controllala dalla schermata iniziale.</p>' + g.innerHTML;
+  g.hidden = !need.length && !S.gerr;
+
+  pts.forEach(p => {
+    const d = el('dot'); d.style.background = byId[p.cid].color;
+    d.onclick = e => { e.stopPropagation(); select(p.id, true); };
+    p.marker = new maplibregl.Marker({ element: d }).setLngLat([p.lon, p.lat]).addTo(map); S.markers.push(p.marker);
+  });
+  draw();
+  if (opts.line) fit([...opts.line.pts.filter((_, i) => i % 5 === 0), opts.line.pts.at(-1)]);
+  else if (!opts.zone) fit([opts.center, ...pts.slice(0, 8)]);
+  else if (pts.length) fit(pts.slice(0, 12));
+}
+function draw() {
+  const line = S.last.line, multi = S.carriers.length > 1;
+  $('list').innerHTML = S.points.map((p, i) => {
+    const o = openNow(p), on = p.id === S.sel, shut = o && !o.open;
+    p.marker.getElement().classList.toggle('sel', on); p.marker.getElement().classList.toggle('shut', !!shut);
+    p.marker.getElement().style.zIndex = on ? 5 : shut ? 0 : 1;
+    const extra = !line ? '' : p.detT == null ? ` · ${fmt(p.off)} dalla strada` : ` · deviazione di ${fmt(p.detD)}${p.toT != null ? `, ci arrivi in ${Math.max(1, Math.round(p.toT / 60))} min` : ''}`;
+    return `<li data-id="${esc(p.id)}" class="${on ? 'on' : ''}${shut ? ' shut' : ''}">
+      <span class="num" style="background:${byId[p.cid].color}">${i + 1}</span>
+      <div class="body">${multi ? `<i class="who" style="color:${byId[p.cid].color}">${byId[p.cid].name}</i>` : ''}<b>${esc(p.name)}</b><span>${esc(p.addr || p.kind)}${on ? extra : ''}</span>${statusHtml(p) || (!on && p.hours ? `<span>${esc(p.hours)}</span>` : '')}
+        ${on ? hoursHtml(p) + `<a class="btn" href="https://maps.apple.com/?daddr=${p.lat},${p.lon}&dirflg=d" target="_blank" rel="noopener">Portami lì</a>` : ''}</div>
+      <em>${line ? fmtDet(p) : fmt(p.d)}</em></li>`;
+  }).join('');
+}
+function select(id, move) { S.sel = id; draw(); $('list').querySelector('li.on')?.scrollIntoView({ block: 'nearest' }); const p = S.points.find(x => x.id === id); if (move && p) goTo(p, 15); }
+$('list').onclick = e => { if (e.target.closest('a')) return; const li = e.target.closest('li'); if (li) select(li.dataset.id, true); };
+// l'ora cambia: aggiorno aperto/chiuso ogni minuto e quando si torna sull'app
+setInterval(() => { if ($('res').classList.contains('on') && S.points.length) draw(); }, 60000);
+document.addEventListener('visibilitychange', () => { if (!document.hidden && $('res').classList.contains('on') && S.points.length) draw(); });
+
+$('back').onclick = () => { S.req++; clearMarkers(); setRoute(null); destMarker?.remove(); destMarker = null; show('home'); goTo(S.me, 14.5); };
+// Zona: basta spostare la mappa
+map.on('dragend', () => { if ($('top').classList.contains('on') && !S.dest) $('here').hidden = false; });
+$('here').onclick = () => {
+  const c = map.getCenter(), b = map.getBounds();
+  const half = Math.min(dist({ lat: c.lat, lon: b.getWest() }, { lat: c.lat, lon: b.getEast() }), dist({ lat: b.getSouth(), lon: c.lng }, { lat: b.getNorth(), lon: c.lng })) / 2;
+  run({ center: { lat: c.lat, lon: c.lng }, radius: Math.max(500, Math.min(15000, half)), zone: true });
+};
+// Percorso: basta scrivere dove si va
+wireSearch($('dest-form'), $('dest-input'), $('dest-sugg'), async p => {
+  S.dest = p; $('dest-clear').hidden = false; $('here').hidden = true; drawRouteBtn();
+  const my = ++S.req; clearMarkers(); loading('Calcolo la strada…');
+  destMarker?.remove(); destMarker = new maplibregl.Marker({ element: el('flag') }).setLngLat([p.lon, p.lat]).addTo(map);
+  try {
+    const j = await (await fetch(`https://router.project-osrm.org/route/v1/driving/${S.me.lon},${S.me.lat};${p.lon},${p.lat}?overview=full&geometries=geojson`)).json();
+    if (my !== S.req) return;
+    const rt = j.routes[0], pts = rt.geometry.coordinates.map(c => ({ lat: c[1], lon: c[0] })), cum = [0];
+    for (let i = 1; i < pts.length; i++) cum.push(cum[i - 1] + dist(pts[i - 1], pts[i]));
+    setRoute(pts);
+    if (rt.distance > 150000) { fit(pts.filter((_, i) => i % 20 === 0)); $('res-sub').textContent = 'Strada troppo lunga: cerco fino a 150 km'; return; }
+    S.req--; run({ line: { pts, cum }, radius: 200, info: `${fmt(rt.distance)} in auto` });
+  } catch { if (my === S.req) $('res-sub').textContent = 'Non riesco a calcolare la strada, riprova tra poco'; }
+});
+const ROUTE_ICO = '<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="19" r="2"/><circle cx="18" cy="5" r="2"/><path d="M8 19h7a3.5 3.5 0 0 0 0-7H9a3.5 3.5 0 0 1 0-7h7"/></svg>';
+function drawRouteBtn() { const b = $('route-btn'); b.classList.toggle('on', !!S.dest); b.innerHTML = S.dest ? '✕ Togli percorso' : ROUTE_ICO + 'Percorso'; }
+$('route-btn').onclick = () => { if (S.dest) $('dest-clear').onclick(); else { $('dest-input').focus(); $('res-sub').textContent = 'Scrivi in alto dove devi andare'; } };
+$('dest-clear').onclick = () => { openCarriers(S.carriers); destMarker?.remove(); destMarker = null; };
+
+locate();
+</script>
+</body>
+</html>
